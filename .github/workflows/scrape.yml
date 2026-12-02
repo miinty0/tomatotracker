@@ -1,4 +1,19 @@
 name: Daily Scraper
+run-name: >-
+  ${{
+    github.event_name == 'workflow_dispatch'
+    && format('{0} · Manual', inputs.mode)
+    || github.event.schedule == '13 16 * * *' && 'Ongoing · 23:13 ICT'
+    || github.event.schedule == '13 18 * * *' && 'Completed · 01:13 ICT'
+    || github.event.schedule == '13 19 * * *' && 'Retry-only · 02:13 ICT'
+    || github.event.schedule == '13 20 * * *' && 'Retry-only · 03:13 ICT'
+    || github.event.schedule == '13 21 * * *' && 'Retry-only · 04:13 ICT'
+    || github.event.schedule == '13 23 * * *' && 'Retry-only · 06:13 ICT'
+    || github.event.schedule == '13 0 * * *' && 'Retry-only · 07:13 ICT'
+    || github.event.schedule == '13 8 * * *' && 'Paused · 15:13 ICT'
+    || github.event.schedule == '13 9 * * *' && 'Retry-only · 16:13 ICT'
+    || 'Unknown schedule'
+  }}
 
 on:
   schedule:
