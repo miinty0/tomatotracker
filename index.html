@@ -217,6 +217,15 @@
   .config-row input { flex: 1; min-width: 160px; font-family: var(--mono); font-size: 11px; }
   hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 
+  #action-log-dialog { position: fixed; inset: 0; margin: auto; width: min(94vw, 550px); max-height: 85vh; overflow: auto; padding: 14px; border: 1px solid var(--border2); border-radius: 8px; background: var(--surface); color: var(--text); }
+  #action-log-dialog::backdrop { background: rgba(15,23,42,.4); }
+  .action-log-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .action-log-head h3 { flex:1; font-size:14px; }
+  #action-log-info { color:var(--text2); font-size:11px; margin-bottom:8px; }
+  .action-log-row { padding:9px 0; border-top:1px solid var(--border); }
+  .action-log-row > div:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .action-log-meta { font-size:11px; color:var(--text2); margin-top:4px; overflow-wrap:anywhere; }
+  .action-log-row a { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -236,6 +245,7 @@
       <option value="retry-only">Retry only</option>
     </select>
     <button class="btn ghost" id="scrape-action-status" onclick="checkScraperActionStatus(true)" title="Click để kiểm tra trạng thái scrape.yml">● Action?</button>
+    <button class="btn" onclick="openActionLog()" title="9 lượt chạy scrape.yml gần nhất">Action Log</button>
     <button class="btn" id="retry-status-btn" onclick="checkRetryList()" title="Kiểm tra retry_list.json">⚠ Retry</button>
     <button class="btn" onclick="loadData()"><span id="refresh-icon">↻</span></button>
   </div>
@@ -478,6 +488,15 @@
     </div>
   </div>
 </div>
+<dialog id="action-log-dialog" aria-labelledby="action-log-title">
+  <div class="action-log-head">
+    <h3 id="action-log-title">Action Log · 9 lượt gần nhất</h3>
+    <button class="btn" id="action-log-refresh" onclick="refreshActionLog()">↻ Refresh</button>
+    <button class="btn" onclick="document.getElementById('action-log-dialog').close()">✕</button>
+  </div>
+  <div id="action-log-info" role="status">Đang tải…</div>
+  <div id="action-log-list"></div>
+</dialog>
 <div id="toast"></div>
 <script>
 //CONFIG & STATE 
@@ -829,6 +848,80 @@ async function getScraperRuns() {
   const data = await ghApi(`/repos/${CFG.repo}/actions/workflows/scrape.yml/runs?per_page=100&_=${Date.now()}`, { cache: 'no-store' });
   if (!Array.isArray(data.workflow_runs)) throw new Error('GitHub did not return workflow runs');
   return data.workflow_runs;
+}
+
+// Recent workflow history; reuse the existing authenticated GitHub API.
+let actionLogRequest = 0;
+const actionLogTime = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium'
+});
+function formatActionLogTime(value) {
+  const date = new Date(value);
+  return value && Number.isFinite(date.getTime()) ? actionLogTime.format(date) : '—';
+}
+function renderActionLog(runs) {
+  const list = document.getElementById('action-log-list');
+  list.replaceChildren();
+  const recent = [...runs].sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id).slice(0,9);
+  for (const run of recent) {
+    const row = document.createElement('div');
+    row.className = 'action-log-row';
+    const head = document.createElement('div');
+    const title = document.createElement('strong');
+    const raw = run.display_title || run.name || '';
+    title.textContent = !raw || raw === 'Daily Scraper' ? 'Daily Scraper · Chưa rõ chế độ' : raw;
+    const state = document.createElement('strong');
+    const key = run.status === 'completed' ? (run.conclusion || 'completed') : run.status;
+    const labels = { success:'✓ Success', failure:'✕ Failed', cancelled:'Cancelled', timed_out:'Timed out', in_progress:'⏳ Running', queued:'⏳ Queued', pending:'⏳ Pending', waiting:'⏳ Waiting', requested:'Requested', skipped:'Skipped', completed:'Completed' };
+    state.textContent = labels[key] || key || 'Unknown';
+    state.style.color = key === 'success' ? 'var(--green)' : ['failure','timed_out','cancelled'].includes(key) ? 'var(--red)' : run.status !== 'completed' ? 'var(--orange)' : 'var(--text2)';
+    head.append(title,state);
+    const meta = document.createElement('div');
+    meta.className = 'action-log-meta';
+    const source = run.event === 'schedule' ? 'Scheduled' : run.event === 'workflow_dispatch' ? 'Manual' : (run.event || 'Unknown');
+    meta.textContent = source + ' · Tạo: ' + formatActionLogTime(run.created_at) + ' ICT · Bắt đầu: ' + formatActionLogTime(run.run_started_at) + ' ICT';
+    if (run.status === 'completed' && run.updated_at) meta.textContent += ' · Cập nhật cuối: ' + formatActionLogTime(run.updated_at) + ' ICT';
+    if (Number.isSafeInteger(run.id)) {
+      const link = document.createElement('a');
+      link.href = 'https://github.com/' + CFG.repo + '/actions/runs/' + run.id;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = ' #' + (run.run_number ?? run.id);
+      meta.append(link);
+    }
+    row.append(head,meta);
+    list.append(row);
+  }
+  document.getElementById('action-log-info').textContent = recent.length + '/9 lượt · Giờ Việt Nam (ICT) · Cập nhật ' + formatActionLogTime(Date.now()) + (recent.length ? '' : ' · Chưa có lượt chạy');
+}
+async function refreshActionLog() {
+  const request = ++actionLogRequest;
+  const repo = CFG.repo;
+  const info = document.getElementById('action-log-info');
+  const btn = document.getElementById('action-log-refresh');
+  if (!repo || !CFG.token) {
+    info.textContent = 'Cần cấu hình GitHub trong Settings.';
+    document.getElementById('action-log-list').replaceChildren();
+    return;
+  }
+  btn.disabled = true;
+  info.textContent = 'Đang tải từ GitHub…';
+  try {
+    const data = await ghApi('/repos/' + repo + '/actions/workflows/scrape.yml/runs?per_page=9&_=' + Date.now(), {cache:'no-store'});
+    if (request !== actionLogRequest || repo !== CFG.repo) return;
+    if (!Array.isArray(data.workflow_runs)) throw new Error('GitHub không trả về danh sách workflow runs');
+    renderActionLog(data.workflow_runs);
+  } catch (e) {
+    if (request === actionLogRequest) info.textContent = 'Không tải được Action Log: ' + e.message;
+  } finally {
+    if (request === actionLogRequest) btn.disabled = false;
+  }
+}
+function openActionLog() {
+  const dialog = document.getElementById('action-log-dialog');
+  if (!dialog.open) dialog.showModal();
+  document.getElementById('action-log-list').replaceChildren();
+  void refreshActionLog();
 }
 
 // Explicitly replace the favicon on both transitions. Removing <link rel="icon">
