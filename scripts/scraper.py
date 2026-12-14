@@ -2,7 +2,7 @@
 import json, re, os, sys
 import argparse
 import requests
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 import time
 
@@ -31,6 +31,27 @@ def fetch_with_retry(url: str, book_id: str) -> requests.Response | None:
             if attempt < MAX_RETRIES - 1:
                 print(f"  [fetch] retrying in {wait}s...", file=sys.stderr)
                 time.sleep(wait)
+    return None
+
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def latest_publish_time(raw: str) -> str | None:
+    # Inserted chapters can be newer than the final volume's last chapter.
+    times = re.findall(r'"lastPublishTime"\s*:\s*"?(\d{10}|\d{13})"?(?!\d)', raw)
+    catalog = re.search(r'"chapterListWithVolume"\s*:\s*\[', raw)
+    if catalog:
+        try:
+            volumes, _ = json.JSONDecoder().raw_decode(raw, catalog.end() - 1)
+        except json.JSONDecodeError:
+            volumes = []
+        times.extend(str(ch.get("firstPassTime", ""))
+                     for volume in volumes if isinstance(volume, list)
+                     for ch in volume if isinstance(ch, dict))
+    latest = max((int(t[:10]) for t in times if re.fullmatch(r'[1-9][0-9]{9}(?:[0-9]{3})?', t)), default=None)
+    if latest is not None:
+        return datetime.fromtimestamp(latest, VN_TZ).strftime("%Y-%m-%d %H:%M")
     return None
 
 
@@ -75,17 +96,12 @@ def scrape_fanqie(book_id: str) -> dict | None:
                 s = int(s_match.group(1))
                 result["status"] = "连载中" if s == 1 else "已完结" if s == 0 else None
 
-            # last_updated from lastPublishTime (unix timestamp)
-            ts_match = re.search(r'"lastPublishTime"\s*:\s*"(\d+)"', raw)
-            if ts_match:
-                result["last_updated"] = datetime.fromtimestamp(
-                    int(ts_match.group(1)), tz=timezone.utc
-                ).strftime("%Y-%m-%d %H:%M")
-
             # chapter count
             ct_match = re.search(r'"chapterTotal"\s*:\s*(\d+)', raw)
             if ct_match:
                 result["current_chapters"] = int(ct_match.group(1))
+
+        result["last_updated"] = latest_publish_time(raw)
 
         # ── Fallback: parse HTML if JSON missing any field ──
         if any(v is None for v in result.values()):
@@ -118,7 +134,13 @@ def scrape_fanqie(book_id: str) -> dict | None:
                 if last_div:
                     time_span = last_div.find("span", class_="info-last-time")
                     if time_span:
-                        result["last_updated"] = time_span.get_text(strip=True)
+                        stamp = time_span.get_text(strip=True)
+                        try:
+                            china = timezone(timedelta(hours=8))
+                            dt = datetime.strptime(stamp[:16], "%Y-%m-%d %H:%M")
+                            result["last_updated"] = dt.replace(tzinfo=china).astimezone(VN_TZ).strftime("%Y-%m-%d %H:%M")
+                        except ValueError:
+                            result["last_updated"] = stamp
 
             if result["current_chapters"] is None:
                 dir_header = soup.find("div", class_="page-directory-header")
