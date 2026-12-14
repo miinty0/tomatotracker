@@ -39,17 +39,14 @@ VN_TZ = timezone(timedelta(hours=7))
 
 def latest_publish_time(raw: str) -> str | None:
     # Inserted chapters can be newer than the final volume's last chapter.
-    times = re.findall(r'"lastPublishTime"\s*:\s*"?(\d{10}|\d{13})"?(?!\d)', raw)
-    catalog = re.search(r'"chapterListWithVolume"\s*:\s*\[', raw)
-    if catalog:
-        try:
-            volumes, _ = json.JSONDecoder().raw_decode(raw, catalog.end() - 1)
-        except json.JSONDecodeError:
-            volumes = []
-        times.extend(str(ch.get("firstPassTime", ""))
-                     for volume in volumes if isinstance(volume, list)
-                     for ch in volume if isinstance(ch, dict))
-    latest = max((int(t[:10]) for t in times if re.fullmatch(r'[1-9][0-9]{9}(?:[0-9]{3})?', t)), default=None)
+    # Fanqie embeds JS literals such as undefined, even inside chapter objects.
+    # Read each timestamp independently, accepting Unix seconds or milliseconds.
+    times = re.finditer(
+        r'"(?:firstPassTime|lastPublishTime)"\s*:\s*("?)'
+        r'([1-9][0-9]{9})(?:[0-9]{3})?\1(?=\s*[,}\]]|\s*$)',
+        raw,
+    )
+    latest = max((int(match[2]) for match in times), default=None)
     if latest is not None:
         return datetime.fromtimestamp(latest, VN_TZ).strftime("%Y-%m-%d %H:%M")
     return None
