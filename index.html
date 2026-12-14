@@ -853,11 +853,12 @@ async function getScraperRuns() {
 // Recent workflow history; reuse the existing authenticated GitHub API.
 let actionLogRequest = 0;
 const actionLogTime = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium'
+  timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  day: '2-digit', month: '2-digit', year: 'numeric'
 });
 function formatActionLogTime(value) {
   const date = new Date(value);
-  return value && Number.isFinite(date.getTime()) ? actionLogTime.format(date) : '—';
+  return value && Number.isFinite(date.getTime()) ? actionLogTime.format(date) + ' VN' : '—';
 }
 function renderActionLog(runs) {
   const list = document.getElementById('action-log-list');
@@ -869,7 +870,12 @@ function renderActionLog(runs) {
     const head = document.createElement('div');
     const title = document.createElement('strong');
     const raw = run.display_title || run.name || '';
-    title.textContent = !raw || raw === 'Daily Scraper' ? 'Daily Scraper · Chưa rõ chế độ' : raw;
+    const schedule = run.event === 'schedule' && raw.match(/^(.+?) · (\d{2}:\d{2}) ICT$/);
+    const mode = schedule ? schedule[1] : raw;
+    title.textContent = !mode || mode === 'Daily Scraper' ? 'Daily Scraper · Chưa rõ chế độ' : mode;
+    title.textContent += run.run_started_at
+      ? ' · Bắt đầu lúc ' + formatActionLogTime(run.run_started_at)
+      : ' · Tạo lúc ' + formatActionLogTime(run.created_at);
     const state = document.createElement('strong');
     const key = run.status === 'completed' ? (run.conclusion || 'completed') : run.status;
     const labels = { success:'✓ Success', failure:'✕ Failed', cancelled:'Cancelled', timed_out:'Timed out', in_progress:'⏳ Running', queued:'⏳ Queued', pending:'⏳ Pending', waiting:'⏳ Waiting', requested:'Requested', skipped:'Skipped', completed:'Completed' };
@@ -879,8 +885,9 @@ function renderActionLog(runs) {
     const meta = document.createElement('div');
     meta.className = 'action-log-meta';
     const source = run.event === 'schedule' ? 'Scheduled' : run.event === 'workflow_dispatch' ? 'Manual' : (run.event || 'Unknown');
-    meta.textContent = source + ' · Tạo: ' + formatActionLogTime(run.created_at) + ' ICT · Bắt đầu: ' + formatActionLogTime(run.run_started_at) + ' ICT';
-    if (run.status === 'completed' && run.updated_at) meta.textContent += ' · Cập nhật cuối: ' + formatActionLogTime(run.updated_at) + ' ICT';
+    meta.textContent = schedule ? 'Theo lịch ' + schedule[2] + ' VN' : source;
+    if (run.run_started_at) meta.textContent += ' · Tạo: ' + formatActionLogTime(run.created_at);
+    if (run.status === 'completed' && run.updated_at) meta.textContent += ' · Cập nhật cuối: ' + formatActionLogTime(run.updated_at);
     if (Number.isSafeInteger(run.id)) {
       const link = document.createElement('a');
       link.href = 'https://github.com/' + CFG.repo + '/actions/runs/' + run.id;
@@ -892,7 +899,7 @@ function renderActionLog(runs) {
     row.append(head,meta);
     list.append(row);
   }
-  document.getElementById('action-log-info').textContent = recent.length + '/9 lượt · Giờ Việt Nam (ICT) · Cập nhật ' + formatActionLogTime(Date.now()) + (recent.length ? '' : ' · Chưa có lượt chạy');
+  document.getElementById('action-log-info').textContent = recent.length + '/9 lượt · Giờ Việt Nam (UTC+7) · Cập nhật ' + formatActionLogTime(Date.now()) + (recent.length ? '' : ' · Chưa có lượt chạy');
 }
 async function refreshActionLog() {
   const request = ++actionLogRequest;
