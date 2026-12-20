@@ -303,8 +303,8 @@
   </div>
   <div class="add-panel" id="add-panel-waiting">
     <h4>Add to Waiting List — Bulk</h4>
-    <textarea id="waiting-input" oninput="updateSaveBar()" placeholder="id: 123456789, chương: 30&#10;id: 987654321, ngày: 12/03/2026, tên: Tên truyện, note: ghi chú"></textarea>
-    <div class="hint">Mỗi dòng 1 truyện: id: …, chương: …, ngày: dd/mm/yyyy, tên: …, note: … (các nhãn viết theo thứ tự tùy ý). Bắt buộc id và (chương hoặc ngày); tên và note có thể bỏ trống. Vẫn nhận dạng cũ: tên | chương | 🍅 id | ngày | note (vd: |30|123456789||)</div>
+    <textarea id="waiting-input" oninput="updateSaveBar()" placeholder="id: 123456789, chương: 30&#10;id: 987654321, ngày: 3/1/2027, tên: Tên truyện, note: ghi chú&#10;id: 123456780, ngày: 14 ngày"></textarea>
+    <div class="hint">Mỗi dòng 1 truyện: id: …, chương: …, ngày: d/m/yyyy hoặc X ngày, tên: …, note: … (các nhãn viết theo thứ tự tùy ý). Bắt buộc id và (chương hoặc ngày); tên và note có thể bỏ trống. Vẫn nhận dạng cũ: tên | chương | 🍅 id | ngày | note (vd: |30|123456789||)</div>
     <div class="actions">
       <button class="btn primary" onclick="submitInlineUpdates()">Save & Add Books</button>
       <button class="btn" onclick="document.getElementById('add-panel-waiting').classList.remove('open'); document.getElementById('waiting-input').value=''; updateSaveBar();">Cancel</button>
@@ -1145,23 +1145,46 @@ setTimeout(() => {
 }, 200);
 window.addEventListener('resize', updateTheadTop);
 //DATE HELPERS 
-function parseDesiredDate(str) {
-  if (!str) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-    const [y, m, d] = str.split('-').map(Number);
-    return new Date(y, m - 1, d);
-  }
-  const parts = str.split('/');
-  if (parts.length !== 3) return null;
-  const [d, m, y] = parts.map(Number);
-  if (!d || !m || !y) return null;
-  return new Date(y, m - 1, d);
+// Waiting deadlines are calendar dates in Vietnam (UTC+7), not elapsed hours.
+function vietnamToday(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(now);
+  const get = type => Number(parts.find(p => p.type === type).value);
+  return new Date(Date.UTC(get('year'), get('month') - 1, get('day')));
 }
-function daysUntilDeadline(dateStr) {
+function parseDesiredDate(str) {
+  const value = String(str || '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+  if (!iso && !dmy) return null;
+  const [y, m, d] = (iso ? iso.slice(1) : [dmy[3], dmy[2], dmy[1]]).map(Number);
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
+  if (y < 1 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt;
+}
+function formatWaitingDate(dt) {
+  return [String(dt.getUTCDate()).padStart(2, '0'), String(dt.getUTCMonth() + 1).padStart(2, '0'), String(dt.getUTCFullYear()).padStart(4, '0')].join('/');
+}
+function normalizeWaitingDate(str, now = new Date()) {
+  const value = String(str || '').trim();
+  const relative = /^(\d+)\s*(?:ngày|ngay)$/iu.exec(value);
+  if (relative) {
+    const days = Number(relative[1]);
+    if (!Number.isSafeInteger(days)) return null;
+    const target = vietnamToday(now);
+    target.setUTCDate(target.getUTCDate() + days);
+    if (!Number.isFinite(target.getTime()) || target.getUTCFullYear() > 9999) return null;
+    return formatWaitingDate(target);
+  }
+  const target = parseDesiredDate(value);
+  return target ? formatWaitingDate(target) : null;
+}
+function daysUntilDeadline(dateStr, now = new Date()) {
   const target = parseDesiredDate(dateStr);
   if (!target) return null;
-  const today = new Date(); today.setHours(0,0,0,0);
-  return Math.ceil((target.getTime() - today.getTime()) / 86400000);
+  return (target.getTime() - vietnamToday(now).getTime()) / 86400000;
 }
 // Chapter-only waiting targets may also mature after three calendar months.
 function waitingStaleReady(lastUpdated, now = new Date()) {
@@ -1181,9 +1204,7 @@ function fmtDeadline(dateStr) {
   const days = daysUntilDeadline(dateStr);
   const target = parseDesiredDate(dateStr);
   if (!target) return '<span class="deadline-none">—</span>';
-  const dd = String(target.getDate()).padStart(2,'0');
-  const mm = String(target.getMonth()+1).padStart(2,'0');
-  const display = `${dd}/${mm}/${target.getFullYear()}`;
+  const display = formatWaitingDate(target);
   // Chỉ hiện số ngày để cột gọn; ngày đầy đủ xem ở tooltip (di chuột vào).
   // Ngày đã đủ (hôm nay hoặc đã qua) đều là dạng ready, không phân biệt overdue.
   if (days <= 0) return `<span class="deadline-badge ready-done" title="${display}">✓ Date</span>`;
@@ -1204,16 +1225,6 @@ const WAITING_LABEL_MAP = {
 };
 const WAITING_LABEL_ALT = Object.keys(WAITING_LABEL_MAP).join('|');
 
-// Ngày strict dd/mm/yyyy (2-2-4 chữ số, ngày có thật trong lịch). Trả về 'dd/mm/yyyy' hoặc null.
-function parseStrictDMY(str) {
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(str || '').trim());
-  if (!m) return null;
-  const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
-  const dt = new Date(y, mo - 1, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
-  return `${m[1]}/${m[2]}/${m[3]}`;
-}
-
 // "id: 1, chương: 30, note: a, b" → { id:'1', chapters:'30', note:'a, b' }. Giá trị chạy tới nhãn kế tiếp.
 function parseLabeledWaitingLine(line) {
   const re = new RegExp(`(^|[\\s,;])(${WAITING_LABEL_ALT})\\s*[:=]`, 'giu');
@@ -1232,7 +1243,7 @@ function parseLabeledWaitingLine(line) {
 }
 
 // existingIds: Set các fanqie_id đã có. Trả về { books, errors }. Dòng lỗi bị bỏ qua, dòng đúng vẫn được thêm.
-function parseWaitingLines(raw, existingIds) {
+function parseWaitingLines(raw, existingIds, now = new Date()) {
   const books = [], errors = [];
   const seen = new Set(existingIds);
   const startsWithLabel = new RegExp(`^(${WAITING_LABEL_ALT})\\s*[:=]`, 'iu');
@@ -1262,9 +1273,9 @@ function parseWaitingLines(raw, existingIds) {
     }
     let desired_date = null;
     if (f.date) {
-      desired_date = parseStrictDMY(f.date);
+      desired_date = normalizeWaitingDate(f.date, now);
       if (!desired_date) {
-        errors.push(`Waiting — ngày "${f.date}" không hợp lệ (phải là dd/mm/yyyy, ngày có thật, năm 4 chữ số): ${line}`);
+        errors.push(`Waiting — ngày "${f.date}" không hợp lệ (dùng d/m/yyyy hoặc X ngày; ngày phải có thật, năm 4 chữ số): ${line}`);
         continue;
       }
     }
@@ -1536,11 +1547,12 @@ async function submitInlineUpdates() {
   let inputErrors = [];
 
   // ── Phase 1: parse intents only
+  const waitingDateNow = new Date();
   const newWaitingBooks = [];
   const wInput = document.getElementById('waiting-input');
   const wRaw = wInput ? wInput.value.trim() : '';
   if (wRaw) {
-    const parsedW = parseWaitingLines(wRaw, new Set(waitingList.map(b => String(b.fanqie_id || '').trim())));
+    const parsedW = parseWaitingLines(wRaw, new Set(waitingList.map(b => String(b.fanqie_id || '').trim())), waitingDateNow);
     newWaitingBooks.push(...parsedW.books);
     inputErrors.push(...parsedW.errors);
     addedW = parsedW.books.length;
@@ -1585,7 +1597,19 @@ async function submitInlineUpdates() {
   const uploadedChEdits = new Map(pendingUpdates);
   const transNoteEdits  = new Map(pendingTransNotes);
   const waitingNoteEdits = new Map(pendingNotes);
-  const waitingFieldEdits = new Map(pendingWaitingUpdates);
+  const waitingFieldEdits = new Map();
+  // Resolve relative input once at save time; never store a rolling deadline.
+  for (const [id, updates] of pendingWaitingUpdates) {
+    const normalized = { ...updates };
+    if (updates.desired_date !== undefined && String(updates.desired_date).trim()) {
+      normalized.desired_date = normalizeWaitingDate(updates.desired_date, waitingDateNow);
+      if (!normalized.desired_date) {
+        toast(`❌ Waiting — ngày "${updates.desired_date}" không hợp lệ (ID: ${id}). Dùng d/m/yyyy hoặc X ngày.`, 'error', 20000);
+        return;
+      }
+    }
+    waitingFieldEdits.set(id, normalized);
+  }
 
   const savedWait  = newWaitingBooks.length > 0 || waitingNoteEdits.size > 0 || waitingFieldEdits.size > 0;
   const savedTrans = uploadingEntries.length > 0 || uploadedChEdits.size > 0 || transNoteEdits.size > 0 || bulkWikiEdits.size > 0;
@@ -1797,7 +1821,7 @@ function renderWaiting() {
       ? '<span class="tag tag-green">✓ READY</span>'
       : (hasCh ? `<span class="mono" style="color:var(--text3)">${book.current_chapters||'?'}/${desCh}</span>` : '');
     // Đã READY thì không cần badge ngày nữa
-    const deadlineTag = (!targetReady && displayDesDate) ? fmtDeadline(displayDesDate) : '';
+    const deadlineTag = (!targetReady && displayDesDate) ? fmtDeadline(normalizeWaitingDate(displayDesDate)) : '';
     const readyCell = (readyTag + deadlineTag) ? (readyTag + deadlineTag) : '<span class="deadline-none">—</span>';
     const chPct = Math.min(100, Math.round(((book.current_chapters||0)/(book.desired_chapters||1))*100));
     const fillCls = chPct>=100?'progress-fill':chPct>=70?'progress-fill warn':'progress-fill danger';
@@ -1829,7 +1853,7 @@ return `<tr class="${selectedWaiting.has(book.fanqie_id)?'selected':''}" data-id
         <input type="text" class="inline-ch-input${isPendingDate?' pending':''}"
           data-fid="${esc(book.fanqie_id)}" data-field="date"
           value="${esc(displayDesDate)}" 
-          title="Sửa ngày: DD/MM/YYYY"
+          title="Sửa ngày: d/m/yyyy hoặc X ngày (ví dụ: 14 ngày)"
           oninput="onWaitingInlineInput('${escJs(book.fanqie_id)}', 'date', this.value)"  />
 		  </div>
       </td>
