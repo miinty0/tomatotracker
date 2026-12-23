@@ -162,7 +162,7 @@ def scrape_fanqie(book_id: str) -> dict | None:
 
 def scrape_wiki(wiki_id: str) -> dict:
     encoded_id = wiki_id.replace("~", "%7E")
-    url = f"https://wikicv.net/truyen/{encoded_id}"
+    url = f"https://wikicv.org/truyen/{encoded_id}"
     result = {"vi_title": None}
 
     resp = fetch_with_retry(url, wiki_id)
