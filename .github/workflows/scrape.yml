@@ -39,6 +39,7 @@ on:
           - completed
           - paused
           - new-only
+          - new-retry
           - retry-only
         default: auto
 

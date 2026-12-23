@@ -231,10 +231,11 @@ def is_new_book(book: dict) -> bool:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=['auto', 'completed', 'paused', 'new-only'], default='auto',
+    parser.add_argument('--mode', choices=['auto', 'completed', 'paused', 'new-only', 'new-retry'], default='auto',
                         help='auto: scrape ongoing only; completed: scrape completed only; '
                              'paused: update chapter count + last_updated for Tạm dừng books only; '
-                             'new-only: scrape uploading books whose vi_title is null or empty')
+                             'new-only: scrape uploading books whose vi_title is null or empty; '
+                             'new-retry: process the retry list and new uploading books only')
     parser.add_argument('--retry-only', action='store_true',
                         help='Only process the retry list, then exit (used for scheduled retry runs)')
     args = parser.parse_args()
@@ -288,7 +289,9 @@ def main():
         print("\n=== Done ===")
         return
 
-    def should_scrape(book):
+    def should_scrape(book, in_uploading=False):
+        if args.mode == "new-retry":
+            return in_uploading and is_new_book(book)
         s = (book.get("status") or "").strip()
 
         if args.mode == "completed":
@@ -343,9 +346,11 @@ def main():
         bid = book["fanqie_id"]
         if bid in already_scraped:
             continue
-        if not should_scrape(book):
+        if not should_scrape(book, in_uploading=True):
             continue
         scrape_and_apply(bid, book, True, args.mode, failed_ids)
+        if args.mode == "new-retry":
+            already_scraped.add(bid)
 
     save_json("uploading_list.json", uploading)
     print(f"  Saved uploading_list.json")
