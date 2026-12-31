@@ -103,7 +103,7 @@ jobs:
 
       - name: Run scraper
         working-directory: data
-        run: python3 ../main/scripts/scraper.py ${{ steps.flags.outputs.args }}
+        run: python3 -u ../main/scripts/scraper.py ${{ steps.flags.outputs.args }}
 
       - name: Commit updated data to data branch
         working-directory: data

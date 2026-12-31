@@ -861,6 +861,19 @@ function formatActionLogTime(value) {
   const date = new Date(value);
   return value && Number.isFinite(date.getTime()) ? actionLogTime.format(date) + ' VN' : '—';
 }
+async function getActionLogJobId(repo, run) {
+  if (!Number.isSafeInteger(run.id)) return null;
+  try {
+    const data = await ghApi('/repos/' + repo + '/actions/runs/' + run.id + '/jobs?filter=latest&per_page=100&_=' + Date.now(), {cache:'no-store'});
+    const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+    const job = jobs.find(job => job.name === 'scrape') || (jobs.length === 1 ? jobs[0] : null);
+    return Number.isSafeInteger(job?.id) ? job.id : null;
+  } catch (e) {
+    // A queued run may not have a job yet, or the token may lack job access.
+    // Keep its workflow-run link usable and try again on the next refresh.
+    return null;
+  }
+}
 function renderActionLog(runs) {
   const list = document.getElementById('action-log-list');
   list.replaceChildren();
@@ -891,7 +904,8 @@ function renderActionLog(runs) {
     if (run.status === 'completed' && run.updated_at) meta.textContent += ' · Cập nhật cuối: ' + formatActionLogTime(run.updated_at);
     if (Number.isSafeInteger(run.id)) {
       const link = document.createElement('a');
-      link.href = 'https://github.com/' + CFG.repo + '/actions/runs/' + run.id;
+      link.href = 'https://github.com/' + CFG.repo + '/actions/runs/' + run.id +
+        (Number.isSafeInteger(run.actionLogJobId) ? '/job/' + run.actionLogJobId : '');
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = ' #' + (run.run_number ?? run.id);
@@ -918,7 +932,12 @@ async function refreshActionLog() {
     const data = await ghApi('/repos/' + repo + '/actions/workflows/scrape.yml/runs?per_page=9&_=' + Date.now(), {cache:'no-store'});
     if (request !== actionLogRequest || repo !== CFG.repo) return;
     if (!Array.isArray(data.workflow_runs)) throw new Error('GitHub không trả về danh sách workflow runs');
-    renderActionLog(data.workflow_runs);
+    const runs = [...data.workflow_runs].sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id).slice(0,9);
+    const withJobs = await Promise.all(runs.map(async run => ({
+      ...run, actionLogJobId: await getActionLogJobId(repo, run)
+    })));
+    if (request !== actionLogRequest || repo !== CFG.repo) return;
+    renderActionLog(withJobs);
   } catch (e) {
     if (request === actionLogRequest) info.textContent = 'Không tải được Action Log: ' + e.message;
   } finally {
